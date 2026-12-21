@@ -1,0 +1,8 @@
+streamlit
+python-dotenv
+openai
+mcp
+numpy
+faiss-cpu
+langchain-openai
+langchain-community
