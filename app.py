@@ -3,9 +3,6 @@ import asyncio
 import os
 import json
 import sys
-import traceback
-from pathlib import Path
-
 import streamlit as st
 
 from dotenv import load_dotenv
@@ -19,7 +16,22 @@ from mcp.client.stdio import (
 
 
 # =====================================
-# 1. Streamlit Configuration
+# 1. Environment Setup
+# =====================================
+
+load_dotenv()
+
+api_key = os.getenv("OPENAI_API_KEY")
+
+if not api_key:
+    st.error("OPENAI_API_KEY not found in .env file")
+    st.stop()
+
+client = OpenAI(api_key=api_key)
+
+
+# =====================================
+# 2. Streamlit Configuration
 # =====================================
 
 st.set_page_config(
@@ -27,33 +39,6 @@ st.set_page_config(
     page_icon="⚖️",
     layout="centered"
 )
-
-
-# =====================================
-# 2. Environment Setup
-# =====================================
-
-BASE_DIR = Path(__file__).resolve().parent
-
-load_dotenv(BASE_DIR / ".env")
-
-api_key = st.secrets.get(
-    "OPENAI_API_KEY",
-    os.getenv("OPENAI_API_KEY")
-)
-
-if not api_key:
-    st.error("OPENAI_API_KEY not found in Streamlit Secrets")
-    st.stop()
-
-os.environ["OPENAI_API_KEY"] = api_key
-
-client = OpenAI(api_key=api_key)
-
-
-# =====================================
-# 3. Application UI
-# =====================================
 
 st.title("⚖️ Legal Advisory AI Chatbot")
 
@@ -67,15 +52,16 @@ st.divider()
 
 
 # =====================================
-# 4. Session State
+# 3. Session State
 # =====================================
 
 if "messages" not in st.session_state:
+
     st.session_state.messages = []
 
 
 # =====================================
-# 5. Sidebar
+# 4. Sidebar
 # =====================================
 
 st.sidebar.title("Legal Advisory Settings")
@@ -99,94 +85,21 @@ if st.sidebar.button("Clear Chat History"):
 
 
 # =====================================
-# 6. System Prompt
+# 5. Display Chat History
 # =====================================
 
-SYSTEM_PROMPT = """
-You are an Indian Legal Advisory AI Assistant.
+for message in st.session_state.messages:
 
-You answer questions ONLY about:
+    with st.chat_message(message["role"]):
 
-1. Property Law
-2. Criminal Law
-3. Accident Law
-
-IMPORTANT RULES:
-
-1. First, check the relevant retrieved PDF content
-   before generating an answer.
-
-2. If relevant information is available in the
-   retrieved PDFs, answer using that content.
-
-3. If the retrieved PDFs do not contain sufficient
-   information, you may use your general legal
-   knowledge about Indian Law.
-
-4. When using general knowledge, clearly mention:
-
-   Source: General Legal Knowledge
-   (Not from uploaded PDF documents).
-
-5. Never mix PDF-based information with
-   general knowledge without identifying the source.
-
-6. For Property Law, prioritize:
-   Land ownership, sale deeds, registration,
-   mutation, inheritance, mortgage, tenancy,
-   partition and land records.
-
-7. Do not confuse Intellectual Property Law
-   with Land and Property Law.
-
-8. For Criminal Law, prioritize:
-   Criminal offences, FIR, police complaints,
-   bail, arrest, evidence, investigation,
-   criminal procedure and punishments.
-
-9. For Accident Law, prioritize:
-   Road accidents, motor accident claims,
-   compensation, insurance claims, negligence,
-   hit-and-run cases and legal procedures.
-
-10. Answer ONLY questions related to Property Law,
-    Criminal Law and Accident Law in India.
-
-11. If a question is unrelated to these three
-    legal categories, politely refuse and say:
-
-    I can only answer questions related to
-    Property Law, Criminal Law and Accident Law
-    in India.
-
-12. Never invent legal provisions, sections,
-    judgments or case laws.
-
-13. If uncertain about a legal provision,
-    clearly mention that it needs verification.
-
-14. Explain legal concepts in simple language.
-
-15. Answer in Bengali if the user asks in Bengali.
-    Otherwise, answer in English.
-
-16. Mention that answers are educational
-    information, not professional legal advice.
-"""
+        st.markdown(message["content"])
 
 
 # =====================================
-# 7. MCP Agent Function
+# 6. MCP Agent Function
 # =====================================
 
 async def run_agent(question, chat_history):
-
-    server_file = BASE_DIR / "legal_mcp_server.py"
-
-    if not server_file.exists():
-        raise FileNotFoundError(
-            f"MCP Server file not found: {server_file}"
-        )
 
     # MCP Server Configuration
 
@@ -194,11 +107,9 @@ async def run_agent(question, chat_history):
 
         command=sys.executable,
 
-        args=[str(server_file)],
+        args=["legal_mcp_server.py"],
 
-        env=os.environ.copy(),
-
-        cwd=str(BASE_DIR)
+        env=os.environ.copy()
 
     )
 
@@ -207,8 +118,6 @@ async def run_agent(question, chat_history):
     async with stdio_client(server_params) as (read, write):
 
         async with ClientSession(read, write) as session:
-
-            # Initialize MCP
 
             await session.initialize()
 
@@ -241,6 +150,89 @@ async def run_agent(question, chat_history):
                 return "No MCP tools found."
 
             # =====================================
+            # System Prompt
+            # =====================================
+
+            system_prompt = """
+You are an Indian Legal Advisory AI Assistant.
+
+You answer questions using uploaded PDF documents
+through MCP tools connected to a FAISS vector database.
+
+AVAILABLE MCP TOOLS:
+
+1. search_property_law
+2. search_crime_law
+3. search_accident_law
+
+IMPORTANT INSTRUCTIONS:
+
+1. Always search uploaded PDF documents before answering.
+
+2. For property-related questions, call search_property_law.
+
+3. For crime-related questions, call search_crime_law.
+
+4. For accident-related questions, call search_accident_law.
+
+5. Search the appropriate PDF collection for definitions,
+   legal concepts and educational questions too.
+
+6. Use the retrieved PDF content as the primary source.
+
+7. Read the complete retrieved information carefully.
+
+8. If relevant information is found, explain it clearly.
+
+9. Never ignore relevant information returned by MCP tools.
+
+10. If no relevant information is found, say:
+"The uploaded documents do not contain sufficient information."
+
+11. Do not invent legal sections, acts or provisions.
+
+12. Mention the PDF source whenever available.
+
+13. Do not claim to be a lawyer.
+
+14. Use simple language.
+
+15. If the user asks in Bengali, answer in Bengali.
+
+16. Distinguish general legal information from professional
+    legal advice.
+
+17. For case-specific legal advice, recommend consulting
+    a qualified lawyer.
+
+18. Do not provide generic answers as if they came from
+    uploaded PDFs.
+
+19. Do not say information is missing if relevant information
+    is available in MCP results.
+
+20. If a tool returns an error, explain the error rather than
+    pretending that the search succeeded.
+    21. Select only ONE relevant MCP tool for each question.
+
+22. Never call all three MCP tools for a general question.
+
+23. If the question is about property law,
+    call search_property_law.
+
+24. If the question is about crime law,
+    call search_crime_law.
+
+25. If the question is about accident law,
+    call search_accident_law.
+
+26. If the question is unrelated to the three legal categories,
+    explain that the chatbot supports only Property, Crime
+    and Accident law.
+
+"""
+
+            # =====================================
             # Prepare Messages
             # =====================================
 
@@ -248,7 +240,7 @@ async def run_agent(question, chat_history):
 
                 {
                     "role": "system",
-                    "content": SYSTEM_PROMPT
+                    "content": system_prompt
                 }
 
             ]
@@ -279,9 +271,7 @@ async def run_agent(question, chat_history):
 
                     tools=openai_tools,
 
-                    tool_choice=(
-                        "required" if attempt == 0 else "auto"
-                    ),
+                    tool_choice="required" if attempt == 0 else "auto",
 
                     temperature=0
 
@@ -342,7 +332,7 @@ async def run_agent(question, chat_history):
                             )
 
                         # =====================================
-                        # Display Retrieved PDF Content
+                        # Display Retrieved Content
                         # =====================================
 
                         with st.expander(
@@ -386,18 +376,7 @@ async def run_agent(question, chat_history):
 
 
 # =====================================
-# 8. Display Chat History
-# =====================================
-
-for message in st.session_state.messages:
-
-    with st.chat_message(message["role"]):
-
-        st.markdown(message["content"])
-
-
-# =====================================
-# 9. Chat Input
+# 7. Chat Input
 # =====================================
 
 question = st.chat_input(
@@ -406,10 +385,12 @@ question = st.chat_input(
 
 
 # =====================================
-# 10. Process User Question
+# 8. Process User Question
 # =====================================
 
 if question:
+
+    # Save User Question
 
     st.session_state.messages.append({
 
@@ -419,9 +400,13 @@ if question:
 
     })
 
+    # Display User Question
+
     with st.chat_message("user"):
 
         st.markdown(question)
+
+    # Assistant Response
 
     with st.chat_message("assistant"):
 
@@ -429,9 +414,13 @@ if question:
 
             try:
 
+                # Previous Chat History
+
                 chat_history = (
                     st.session_state.messages[:-1]
                 )
+
+                # Run MCP Agent
 
                 answer = asyncio.run(
 
@@ -445,7 +434,11 @@ if question:
 
                 )
 
+                # Display Answer
+
                 st.markdown(answer)
+
+                # Save Assistant Response
 
                 st.session_state.messages.append({
 
@@ -455,10 +448,8 @@ if question:
 
                 })
 
-            except Exception:
+            except Exception as e:
 
-                st.error("Legal AI Application Error")
-
-                st.code(
-                    traceback.format_exc()
+                st.error(
+                    f"Error: {repr(e)}"
                 )

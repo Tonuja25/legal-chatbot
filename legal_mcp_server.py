@@ -1,39 +1,40 @@
+
 from mcp.server.fastmcp import FastMCP
 from dotenv import load_dotenv
 import os
+import sys
 
 from langchain_openai import OpenAIEmbeddings
 from langchain_community.vectorstores import FAISS
 
 
-# 1. Base Directory
+# =====================================
+# 1. Vector Database Path
+# =====================================
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-VECTOR_PATH = os.path.join(
-    BASE_DIR,
-    "vectorstore"
-)
 
+# =====================================
 # 2. Load Environment Variables
+# =====================================
 
-load_dotenv(
-    os.path.join(BASE_DIR, ".env")
-)
+load_dotenv()
 
 api_key = os.getenv("OPENAI_API_KEY")
 
 
 
 
-# 3. Create MCP Server
+
 
 mcp = FastMCP(
     "Legal Advisory MCP Server"
 )
 
 
+# =====================================
 # 4. Load OpenAI Embeddings
+# =====================================
 
 embeddings = OpenAIEmbeddings(
     api_key=api_key,
@@ -41,44 +42,47 @@ embeddings = OpenAIEmbeddings(
 )
 
 
-# 5. Load FAISS Vector Database
-
-if not os.path.exists(
-    os.path.join(VECTOR_PATH, "index.faiss")
-):
-
-    raise FileNotFoundError(
-        "FAISS database not found. "
-        "Run create_vector.py first."
-    )
 
 
 vector_store = FAISS.load_local(
-    VECTOR_PATH,
+    "vectorstore",
     embeddings,
     allow_dangerous_deserialization=True
 )
-
-print("Legal Vector Database Loaded Successfully!")
+print(
+    "Legal Vector Database Loaded Successfully!",
+    file=sys.stderr
+)
 
 print(
     "Total Vectors:",
-    vector_store.index.ntotal
+    vector_store.index.ntotal,
+    file=sys.stderr
 )
 
 
-# 6. Common Legal Search Function
+# =====================================
+# 7. Common Legal Search Function
+# =====================================
 
 def legal_search(
     question: str,
     category: str
 ) -> str:
 
-    print("\nQuestion:", question)
+    print(
+        "\nQuestion:",
+        question,
+        file=sys.stderr
+    )
 
-    print("Searching Category:", category)
+    print(
+        "Searching Category:",
+        category,
+        file=sys.stderr
+    )
 
-    if not question.strip():
+    if not question or not question.strip():
 
         return "Please enter a legal question."
 
@@ -92,7 +96,7 @@ def legal_search(
 
     try:
 
-        # Search with Category Filter
+        # Category Filter Search
 
         docs = vector_store.similarity_search(
             question,
@@ -108,7 +112,8 @@ def legal_search(
 
         print(
             "Filtered Documents Found:",
-            len(docs)
+            len(docs),
+            file=sys.stderr
         )
 
         if not docs:
@@ -118,7 +123,7 @@ def legal_search(
                 f"in {category} PDF documents."
             )
 
-        # Prepare PDF Content
+        # Prepare Retrieved PDF Content
 
         results = []
 
@@ -133,27 +138,35 @@ def legal_search(
 
             results.append(
                 f"""
-                Document Result: {index + 1}
+Document Result: {index + 1}
 
-                Source PDF: {source}
+Source PDF: {source}
 
-                Category: {category}
+Category: {category}
 
-                PDF Content:
-                {content}
-                """
+PDF Content:
+{content}
+"""
             )
 
         return "\n\n".join(results)
 
     except Exception as e:
 
-        print("Search Error:", str(e))
+        print(
+            "Search Error:",
+            str(e),
+            file=sys.stderr
+        )
 
-        return f"Legal Search Error: {str(e)}"
+        return (
+            f"Legal Search Error: {str(e)}"
+        )
 
 
-# 7. Property Law Tool
+# =====================================
+# 8. Property Law Tool
+# =====================================
 
 @mcp.tool()
 def search_property_law(question: str) -> str:
@@ -177,7 +190,9 @@ def search_property_law(question: str) -> str:
     )
 
 
-# 8. Crime Law Tool
+# =====================================
+# 9. Crime Law Tool
+# =====================================
 
 @mcp.tool()
 def search_crime_law(question: str) -> str:
@@ -201,7 +216,9 @@ def search_crime_law(question: str) -> str:
     )
 
 
-# 9. Accident Law Tool
+# =====================================
+# 10. Accident Law Tool
+# =====================================
 
 @mcp.tool()
 def search_accident_law(question: str) -> str:
@@ -224,10 +241,15 @@ def search_accident_law(question: str) -> str:
     )
 
 
-# 10. Run MCP Server
+# =====================================
+# 11. Run MCP Server
+# =====================================
 
 if __name__ == "__main__":
 
-    print("Legal Advisory MCP Server Started!")
+    print(
+        "Legal Advisory MCP Server Started!",
+        file=sys.stderr
+    )
 
     mcp.run()
