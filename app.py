@@ -19,12 +19,21 @@ from mcp.client.stdio import (
 # 1. Environment Setup
 # =====================================
 
-load_dotenv()
+BASE_DIR = os.path.dirname(
+    os.path.abspath(__file__)
+)
 
-api_key = os.getenv("OPENAI_API_KEY")
+load_dotenv(
+    os.path.join(BASE_DIR, ".env")
+)
+
+api_key = st.secrets.get(
+    "OPENAI_API_KEY",
+    os.getenv("OPENAI_API_KEY")
+)
 
 if not api_key:
-    st.error("OPENAI_API_KEY not found in .env file")
+    st.error("OPENAI_API_KEY not found in Secrets.")
     st.stop()
 
 client = OpenAI(api_key=api_key)
@@ -46,7 +55,9 @@ st.write(
     "Ask questions related to Property, Crime and Accident."
 )
 
-st.caption("Powered by OpenAI + MCP + RAG + FAISS")
+st.caption(
+    "Powered by OpenAI + MCP + RAG + FAISS"
+)
 
 st.divider()
 
@@ -56,7 +67,6 @@ st.divider()
 # =====================================
 
 if "messages" not in st.session_state:
-
     st.session_state.messages = []
 
 
@@ -71,16 +81,13 @@ st.sidebar.info(
 )
 
 st.sidebar.write("Technologies:")
-
 st.sidebar.write("- OpenAI")
 st.sidebar.write("- MCP")
 st.sidebar.write("- RAG")
 st.sidebar.write("- FAISS")
 
 if st.sidebar.button("Clear Chat History"):
-
     st.session_state.messages = []
-
     st.rerun()
 
 
@@ -91,31 +98,126 @@ if st.sidebar.button("Clear Chat History"):
 for message in st.session_state.messages:
 
     with st.chat_message(message["role"]):
-
         st.markdown(message["content"])
 
 
 # =====================================
-# 6. MCP Agent Function
+# 6. System Prompt
+# =====================================
+
+SYSTEM_PROMPT = """
+You are an Indian Legal Advisory AI Assistant.
+
+You answer questions using uploaded PDF documents
+through MCP tools connected to a FAISS vector database.
+
+AVAILABLE MCP TOOLS:
+
+1. search_property_law
+2. search_crime_law
+3. search_accident_law
+
+IMPORTANT INSTRUCTIONS:
+
+1. Always search uploaded PDF documents before answering.
+
+2. For property-related questions, call search_property_law.
+
+3. For crime-related questions, call search_crime_law.
+
+4. For accident-related questions, call search_accident_law.
+
+5. Search the appropriate PDF collection for definitions,
+legal concepts and educational questions too.
+
+6. Use retrieved PDF content as the primary source.
+
+7. Read the retrieved information carefully.
+
+8. If relevant information is found, explain it clearly.
+
+9. Never ignore relevant MCP results.
+
+10. If no relevant information is found, say:
+"The uploaded documents do not contain sufficient information."
+
+11. Do not invent legal sections, acts or provisions.
+
+12. Mention the PDF source whenever available.
+
+13. Do not claim to be a lawyer.
+
+14. Use simple language.
+
+15. If the user asks in Bengali, answer in Bengali.
+
+16. Distinguish general legal information from professional
+legal advice.
+
+17. For case-specific legal advice, recommend consulting
+a qualified lawyer.
+
+18. Do not provide generic answers as if they came from PDFs.
+
+19. Do not say information is missing if relevant information
+is available in MCP results.
+
+20. If a tool returns an error, explain the error.
+
+21. Select only ONE relevant MCP tool for each question.
+
+22. Never call all three MCP tools for a general question.
+
+23. For property law, call search_property_law.
+
+24. For crime law, call search_crime_law.
+
+25. For accident law, call search_accident_law.
+
+26. If the question is unrelated to these three categories,
+explain that the chatbot supports only Property, Crime
+and Accident law.
+"""
+
+
+# =====================================
+# 7. MCP Agent Function
 # =====================================
 
 async def run_agent(question, chat_history):
 
     # MCP Server Configuration
 
+    server_path = os.path.join(
+        BASE_DIR,
+        "legal_mcp_server.py"
+    )
+
+    if not os.path.isfile(server_path):
+        raise FileNotFoundError(
+            f"MCP server file not found: {server_path}"
+        )
+
+    server_env = os.environ.copy()
+
+    server_env["OPENAI_API_KEY"] = api_key
+
     server_params = StdioServerParameters(
 
         command=sys.executable,
 
-        args=["legal_mcp_server.py"],
+        args=[server_path],
 
-        env=os.environ.copy()
+        env=server_env
 
     )
 
     # Connect MCP Server
 
-    async with stdio_client(server_params) as (read, write):
+    async with stdio_client(server_params) as (
+        read,
+        write
+    ):
 
         async with ClientSession(read, write) as session:
 
@@ -146,91 +248,7 @@ async def run_agent(question, chat_history):
                 })
 
             if not openai_tools:
-
                 return "No MCP tools found."
-
-            # =====================================
-            # System Prompt
-            # =====================================
-
-            system_prompt = """
-You are an Indian Legal Advisory AI Assistant.
-
-You answer questions using uploaded PDF documents
-through MCP tools connected to a FAISS vector database.
-
-AVAILABLE MCP TOOLS:
-
-1. search_property_law
-2. search_crime_law
-3. search_accident_law
-
-IMPORTANT INSTRUCTIONS:
-
-1. Always search uploaded PDF documents before answering.
-
-2. For property-related questions, call search_property_law.
-
-3. For crime-related questions, call search_crime_law.
-
-4. For accident-related questions, call search_accident_law.
-
-5. Search the appropriate PDF collection for definitions,
-   legal concepts and educational questions too.
-
-6. Use the retrieved PDF content as the primary source.
-
-7. Read the complete retrieved information carefully.
-
-8. If relevant information is found, explain it clearly.
-
-9. Never ignore relevant information returned by MCP tools.
-
-10. If no relevant information is found, say:
-"The uploaded documents do not contain sufficient information."
-
-11. Do not invent legal sections, acts or provisions.
-
-12. Mention the PDF source whenever available.
-
-13. Do not claim to be a lawyer.
-
-14. Use simple language.
-
-15. If the user asks in Bengali, answer in Bengali.
-
-16. Distinguish general legal information from professional
-    legal advice.
-
-17. For case-specific legal advice, recommend consulting
-    a qualified lawyer.
-
-18. Do not provide generic answers as if they came from
-    uploaded PDFs.
-
-19. Do not say information is missing if relevant information
-    is available in MCP results.
-
-20. If a tool returns an error, explain the error rather than
-    pretending that the search succeeded.
-    21. Select only ONE relevant MCP tool for each question.
-
-22. Never call all three MCP tools for a general question.
-
-23. If the question is about property law,
-    call search_property_law.
-
-24. If the question is about crime law,
-    call search_crime_law.
-
-25. If the question is about accident law,
-    call search_accident_law.
-
-26. If the question is unrelated to the three legal categories,
-    explain that the chatbot supports only Property, Crime
-    and Accident law.
-
-"""
 
             # =====================================
             # Prepare Messages
@@ -240,7 +258,7 @@ IMPORTANT INSTRUCTIONS:
 
                 {
                     "role": "system",
-                    "content": system_prompt
+                    "content": SYSTEM_PROMPT
                 }
 
             ]
@@ -271,7 +289,9 @@ IMPORTANT INSTRUCTIONS:
 
                     tools=openai_tools,
 
-                    tool_choice="required" if attempt == 0 else "auto",
+                    tool_choice=(
+                        "required" if attempt == 0 else "auto"
+                    ),
 
                     temperature=0
 
@@ -321,19 +341,13 @@ IMPORTANT INSTRUCTIONS:
 
                         )
 
-                        # =====================================
-                        # Tool Error Handling
-                        # =====================================
-
                         if result.isError:
 
                             rag_content = (
                                 "MCP Tool Error: " + rag_content
                             )
 
-                        # =====================================
-                        # Display Retrieved Content
-                        # =====================================
+                        # Display Retrieved PDF Content
 
                         with st.expander(
                             f"View Retrieved PDF Content: {tool_name}"
@@ -341,9 +355,7 @@ IMPORTANT INSTRUCTIONS:
 
                             st.write(rag_content)
 
-                        # =====================================
                         # Add Tool Result
-                        # =====================================
 
                         messages.append({
 
@@ -362,11 +374,8 @@ IMPORTANT INSTRUCTIONS:
                 # =====================================
 
                 return (
-
                     msg.content
-
                     or "No response generated."
-
                 )
 
             return (
@@ -376,7 +385,7 @@ IMPORTANT INSTRUCTIONS:
 
 
 # =====================================
-# 7. Chat Input
+# 8. Chat Input
 # =====================================
 
 question = st.chat_input(
@@ -385,7 +394,7 @@ question = st.chat_input(
 
 
 # =====================================
-# 8. Process User Question
+# 9. Process User Question
 # =====================================
 
 if question:
@@ -414,13 +423,9 @@ if question:
 
             try:
 
-                # Previous Chat History
-
                 chat_history = (
                     st.session_state.messages[:-1]
                 )
-
-                # Run MCP Agent
 
                 answer = asyncio.run(
 
@@ -434,11 +439,7 @@ if question:
 
                 )
 
-                # Display Answer
-
                 st.markdown(answer)
-
-                # Save Assistant Response
 
                 st.session_state.messages.append({
 
@@ -451,5 +452,10 @@ if question:
             except Exception as e:
 
                 st.error(
-                    f"Error: {repr(e)}"
+                    f"Error: {type(e).__name__}: {str(e)}"
+                )
+
+                print(
+                    f"Application Error: {repr(e)}",
+                    file=sys.stderr
                 )

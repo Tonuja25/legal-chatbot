@@ -9,23 +9,44 @@ from langchain_community.vectorstores import FAISS
 
 
 # =====================================
-# 1. Vector Database Path
+# 1. Base Directory
 # =====================================
 
+BASE_DIR = os.path.dirname(
+    os.path.abspath(__file__)
+)
+
+VECTOR_PATH = os.path.join(
+    BASE_DIR,
+    "vectorstore"
+)
 
 
 # =====================================
-# 2. Load Environment Variables
+# 2. Environment Setup
 # =====================================
 
-load_dotenv()
+load_dotenv(
+    os.path.join(BASE_DIR, ".env")
+)
 
 api_key = os.getenv("OPENAI_API_KEY")
 
+if not api_key:
+
+    print(
+        "OPENAI_API_KEY not found!",
+        file=sys.stderr
+    )
+
+    raise ValueError(
+        "OPENAI_API_KEY not found"
+    )
 
 
-
-
+# =====================================
+# 3. MCP Server
+# =====================================
 
 mcp = FastMCP(
     "Legal Advisory MCP Server"
@@ -33,22 +54,38 @@ mcp = FastMCP(
 
 
 # =====================================
-# 4. Load OpenAI Embeddings
+# 4. OpenAI Embeddings
 # =====================================
 
 embeddings = OpenAIEmbeddings(
+
     api_key=api_key,
+
     model="text-embedding-3-small"
+
 )
 
 
+# =====================================
+# 5. Load FAISS Vector Database
+# =====================================
 
+if not os.path.isdir(VECTOR_PATH):
+
+    raise FileNotFoundError(
+        f"Vectorstore folder not found: {VECTOR_PATH}"
+    )
 
 vector_store = FAISS.load_local(
-    "vectorstore",
+
+    VECTOR_PATH,
+
     embeddings,
+
     allow_dangerous_deserialization=True
+
 )
+
 print(
     "Legal Vector Database Loaded Successfully!",
     file=sys.stderr
@@ -62,7 +99,7 @@ print(
 
 
 # =====================================
-# 7. Common Legal Search Function
+# 6. Common Legal Search Function
 # =====================================
 
 def legal_search(
@@ -99,15 +136,20 @@ def legal_search(
         # Category Filter Search
 
         docs = vector_store.similarity_search(
+
             question,
+
             k=5,
+
             filter={
                 "category": category
             },
+
             fetch_k=max(
                 20,
                 vector_store.index.ntotal
             )
+
         )
 
         print(
@@ -155,7 +197,7 @@ PDF Content:
 
         print(
             "Search Error:",
-            str(e),
+            repr(e),
             file=sys.stderr
         )
 
@@ -165,7 +207,7 @@ PDF Content:
 
 
 # =====================================
-# 8. Property Law Tool
+# 7. Property Law Tool
 # =====================================
 
 @mcp.tool()
@@ -191,7 +233,7 @@ def search_property_law(question: str) -> str:
 
 
 # =====================================
-# 9. Crime Law Tool
+# 8. Crime Law Tool
 # =====================================
 
 @mcp.tool()
@@ -217,7 +259,7 @@ def search_crime_law(question: str) -> str:
 
 
 # =====================================
-# 10. Accident Law Tool
+# 9. Accident Law Tool
 # =====================================
 
 @mcp.tool()
@@ -242,7 +284,7 @@ def search_accident_law(question: str) -> str:
 
 
 # =====================================
-# 11. Run MCP Server
+# 10. Run MCP Server
 # =====================================
 
 if __name__ == "__main__":
