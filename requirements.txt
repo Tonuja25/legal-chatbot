@@ -1,7 +1,7 @@
 streamlit
 python-dotenv
 openai
-mcp
+mcp<2
 numpy
 faiss-cpu
 langchain-openai
