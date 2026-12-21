@@ -3,6 +3,9 @@ import asyncio
 import os
 import json
 import sys
+import traceback
+from pathlib import Path
+
 import streamlit as st
 
 from dotenv import load_dotenv
@@ -16,22 +19,7 @@ from mcp.client.stdio import (
 
 
 # =====================================
-# 1. Environment Setup
-# =====================================
-
-load_dotenv()
-
-api_key = os.getenv("OPENAI_API_KEY")
-
-if not api_key:
-    st.error("OPENAI_API_KEY not found in .env file")
-    st.stop()
-
-client = OpenAI(api_key=api_key)
-
-
-# =====================================
-# 2. Streamlit Configuration
+# 1. Streamlit Configuration
 # =====================================
 
 st.set_page_config(
@@ -39,6 +27,33 @@ st.set_page_config(
     page_icon="⚖️",
     layout="centered"
 )
+
+
+# =====================================
+# 2. Environment Setup
+# =====================================
+
+BASE_DIR = Path(__file__).resolve().parent
+
+load_dotenv(BASE_DIR / ".env")
+
+api_key = st.secrets.get(
+    "OPENAI_API_KEY",
+    os.getenv("OPENAI_API_KEY")
+)
+
+if not api_key:
+    st.error("OPENAI_API_KEY not found in Streamlit Secrets")
+    st.stop()
+
+os.environ["OPENAI_API_KEY"] = api_key
+
+client = OpenAI(api_key=api_key)
+
+
+# =====================================
+# 3. Application UI
+# =====================================
 
 st.title("⚖️ Legal Advisory AI Chatbot")
 
@@ -52,16 +67,15 @@ st.divider()
 
 
 # =====================================
-# 3. Session State
+# 4. Session State
 # =====================================
 
 if "messages" not in st.session_state:
-
     st.session_state.messages = []
 
 
 # =====================================
-# 4. Sidebar
+# 5. Sidebar
 # =====================================
 
 st.sidebar.title("Legal Advisory Settings")
@@ -85,21 +99,94 @@ if st.sidebar.button("Clear Chat History"):
 
 
 # =====================================
-# 5. Display Chat History
+# 6. System Prompt
 # =====================================
 
-for message in st.session_state.messages:
+SYSTEM_PROMPT = """
+You are an Indian Legal Advisory AI Assistant.
 
-    with st.chat_message(message["role"]):
+You answer questions ONLY about:
 
-        st.markdown(message["content"])
+1. Property Law
+2. Criminal Law
+3. Accident Law
+
+IMPORTANT RULES:
+
+1. First, check the relevant retrieved PDF content
+   before generating an answer.
+
+2. If relevant information is available in the
+   retrieved PDFs, answer using that content.
+
+3. If the retrieved PDFs do not contain sufficient
+   information, you may use your general legal
+   knowledge about Indian Law.
+
+4. When using general knowledge, clearly mention:
+
+   Source: General Legal Knowledge
+   (Not from uploaded PDF documents).
+
+5. Never mix PDF-based information with
+   general knowledge without identifying the source.
+
+6. For Property Law, prioritize:
+   Land ownership, sale deeds, registration,
+   mutation, inheritance, mortgage, tenancy,
+   partition and land records.
+
+7. Do not confuse Intellectual Property Law
+   with Land and Property Law.
+
+8. For Criminal Law, prioritize:
+   Criminal offences, FIR, police complaints,
+   bail, arrest, evidence, investigation,
+   criminal procedure and punishments.
+
+9. For Accident Law, prioritize:
+   Road accidents, motor accident claims,
+   compensation, insurance claims, negligence,
+   hit-and-run cases and legal procedures.
+
+10. Answer ONLY questions related to Property Law,
+    Criminal Law and Accident Law in India.
+
+11. If a question is unrelated to these three
+    legal categories, politely refuse and say:
+
+    I can only answer questions related to
+    Property Law, Criminal Law and Accident Law
+    in India.
+
+12. Never invent legal provisions, sections,
+    judgments or case laws.
+
+13. If uncertain about a legal provision,
+    clearly mention that it needs verification.
+
+14. Explain legal concepts in simple language.
+
+15. Answer in Bengali if the user asks in Bengali.
+    Otherwise, answer in English.
+
+16. Mention that answers are educational
+    information, not professional legal advice.
+"""
 
 
 # =====================================
-# 6. MCP Agent Function
+# 7. MCP Agent Function
 # =====================================
 
 async def run_agent(question, chat_history):
+
+    server_file = BASE_DIR / "legal_mcp_server.py"
+
+    if not server_file.exists():
+        raise FileNotFoundError(
+            f"MCP Server file not found: {server_file}"
+        )
 
     # MCP Server Configuration
 
@@ -107,9 +194,11 @@ async def run_agent(question, chat_history):
 
         command=sys.executable,
 
-        args=["legal_mcp_server.py"],
+        args=[str(server_file)],
 
-        env=os.environ.copy()
+        env=os.environ.copy(),
+
+        cwd=str(BASE_DIR)
 
     )
 
@@ -118,6 +207,8 @@ async def run_agent(question, chat_history):
     async with stdio_client(server_params) as (read, write):
 
         async with ClientSession(read, write) as session:
+
+            # Initialize MCP
 
             await session.initialize()
 
@@ -150,80 +241,6 @@ async def run_agent(question, chat_history):
                 return "No MCP tools found."
 
             # =====================================
-            # System Prompt
-            # =====================================
-
-            
-            system_prompt = """
-You are an Indian Legal Advisory AI Assistant.
-
-You answer questions ONLY about:
-1. Property Law
-2. Criminal Law
-3. Accident Law
-
-IMPORTANT RULES:
-
-1. First, check the relevant retrieved PDF content
-   before generating an answer.
-
-2. If relevant information is available in the
-   retrieved PDFs, answer using that content.
-
-3. If the retrieved PDFs do not contain sufficient
-   information, you may use your general legal
-   knowledge about Indian Law.
-
-4. When using general knowledge, clearly mention:
-   "Source: General Legal Knowledge (Not from
-   uploaded PDF documents)."
-
-5. Never mix PDF-based information with
-   general knowledge without identifying the source.
-
-6. For Property Law, prioritize:
-   Land ownership, sale deeds, registration,
-   mutation, inheritance, mortgage, tenancy,
-   partition and land records.
-
-7. Do not confuse Intellectual Property Law
-   with Land and Property Law.
-
-8. For Criminal Law, prioritize:
-   Criminal offences, FIR, police complaints,
-   bail, arrest, evidence, investigation,
-   criminal procedure and punishments.
-
-9. For Accident Law, prioritize:
-   Road accidents, motor accident claims,
-   compensation, insurance claims, negligence,
-   hit-and-run cases and legal procedures.
-
-10. Answer ONLY questions related to Property Law,
-    Criminal Law and Accident Law in India.
-
-11. If a question is unrelated to these three
-    legal categories, politely refuse and say:
-    "I can only answer questions related to
-    Property Law, Criminal Law and Accident Law
-    in India."
-
-12. Never invent legal provisions, sections,
-    judgments or case laws.
-
-13. If you are uncertain about a legal provision,
-    clearly mention that it needs verification.
-
-14. Explain legal concepts in simple language.
-
-15. Answer in Bengali if the user asks in Bengali.
-    Otherwise, answer in English.
-
-16. Mention that answers are educational
-    information, not professional legal advice.
-"""
-
-            # =====================================
             # Prepare Messages
             # =====================================
 
@@ -231,7 +248,7 @@ IMPORTANT RULES:
 
                 {
                     "role": "system",
-                    "content": system_prompt
+                    "content": SYSTEM_PROMPT
                 }
 
             ]
@@ -262,7 +279,9 @@ IMPORTANT RULES:
 
                     tools=openai_tools,
 
-                    tool_choice="required" if attempt == 0 else "auto",
+                    tool_choice=(
+                        "required" if attempt == 0 else "auto"
+                    ),
 
                     temperature=0
 
@@ -323,7 +342,7 @@ IMPORTANT RULES:
                             )
 
                         # =====================================
-                        # Display Retrieved Content
+                        # Display Retrieved PDF Content
                         # =====================================
 
                         with st.expander(
@@ -367,7 +386,18 @@ IMPORTANT RULES:
 
 
 # =====================================
-# 7. Chat Input
+# 8. Display Chat History
+# =====================================
+
+for message in st.session_state.messages:
+
+    with st.chat_message(message["role"]):
+
+        st.markdown(message["content"])
+
+
+# =====================================
+# 9. Chat Input
 # =====================================
 
 question = st.chat_input(
@@ -376,12 +406,10 @@ question = st.chat_input(
 
 
 # =====================================
-# 8. Process User Question
+# 10. Process User Question
 # =====================================
 
 if question:
-
-    # Save User Question
 
     st.session_state.messages.append({
 
@@ -391,13 +419,9 @@ if question:
 
     })
 
-    # Display User Question
-
     with st.chat_message("user"):
 
         st.markdown(question)
-
-    # Assistant Response
 
     with st.chat_message("assistant"):
 
@@ -405,13 +429,9 @@ if question:
 
             try:
 
-                # Previous Chat History
-
                 chat_history = (
                     st.session_state.messages[:-1]
                 )
-
-                # Run MCP Agent
 
                 answer = asyncio.run(
 
@@ -425,11 +445,7 @@ if question:
 
                 )
 
-                # Display Answer
-
                 st.markdown(answer)
-
-                # Save Assistant Response
 
                 st.session_state.messages.append({
 
@@ -439,8 +455,10 @@ if question:
 
                 })
 
-            except Exception as e:
+            except Exception:
 
-                st.error(
-                    f"Error: {repr(e)}"
+                st.error("Legal AI Application Error")
+
+                st.code(
+                    traceback.format_exc()
                 )
